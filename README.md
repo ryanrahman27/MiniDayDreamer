@@ -1,12 +1,16 @@
 # MiniDayDreamer
 
-Our frozen RGB policy could pick up a cube and carry it over the target, then lift it away again without opening the gripper. We trained a small controller inside a recurrent state-space model (RSSM) to decide when to shift the policy’s input noise toward release.
+Can steering learned in a world model help a frozen RGB policy stack cubes? In our latest Isaac test, it raised stable stacking from **69.38% with zero input noise to 87.47%**, a gain of **18.09 percentage points** (paired 95% interval +14.52 to +21.61). The previous steering actor reached **78.19%**. All five independently trained actors improved over both controls on the same 640 fresh scenes.
 
-On 160 held-out Isaac scenes with two noise draws each, the frozen policy stacked **97/320** times (30.3%). With learned steering it stacked **155/320** times (48.4%). A fixed shift using the same visual trigger stacked **150/320** times (46.9%). The paired 95% interval was +12.5 to +24.1 points against the base and −2.5 to +5.6 against the matched fixed shift.
+The previous actor often carried the cube off-center before opening the gripper. We used two extra cameras during model fitting to teach an 18-tick forecast initialized from the visual RSSM to estimate that gap. The new actor learned the value of candidate noise shifts from imagined approaches. In Isaac, it used the original table and wrist views and the robot’s own command history. The frozen flow policy generated every action.
 
-[Read the write-up](https://ryanrahman.org/preprints/minidaydreamer.html) · [Reproduce the RGB experiment](docs/rgb-stacking.md) · [Steering objective](scripts/rgb_wait_actor.py)
+[Revised preprint (PDF)](paper/MiniDayDreamer.pdf) · [LaTeX source](paper/MiniDayDreamer.tex) · [Five-seed results and analysis](results/rgb-approach-steering/)
 
-On an Isaac machine, run `bash scripts/reproduce_rgb.sh runs/from-scratch` to collect the demos, fit the models and run the paired evaluation.
+## The first RGB release experiment
+
+Our first RGB policy sometimes reached the target and lifted the cube away again without opening. Among the 164 paired attempts where the base or learned actor stacked, steering raised the count from 97 to 155. Across the full evaluation the gain was 18.1 points (paired 95% interval +12.5 to +24.1). A fixed shift using the learned actor’s visual trigger finished within 1.6 points of learned steering on the full evaluation (learned minus fixed, −2.5 to +5.6).
+
+On an Isaac machine, run `bash scripts/reproduce_rgb.sh runs/from-scratch` to collect demonstrations, fit the models and evaluate this first release experiment. [RGB reproduction guide](docs/rgb-stacking.md) · [Steering objective](scripts/rgb_wait_actor.py)
 
 ## Earlier state-input experiments
 
