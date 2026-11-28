@@ -1,0 +1,194 @@
+% Compile with tectonic MiniDayDreamer.tex, or run pdflatex twice.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1.02in,top=.86in,bottom=.86in,footskip=.39in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,graphicx,booktabs,tabularx,xcolor,hyperref}
+\definecolor{link}{HTML}{214F61}
+\hypersetup{colorlinks=true,linkcolor=link,citecolor=link,urlcolor=link,
+  pdftitle={MiniDayDreamer: Steering a Frozen Visuomotor Policy in a Learned World Model},
+  pdfauthor={Ryan Rahman}}
+\urlstyle{same}
+\setlength{\parindent}{1.05em}
+\setlength{\parskip}{2pt plus .5pt}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
+\setlength{\intextsep}{11pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.13}
+\raggedbottom
+\newcommand{\resulturl}{https://github.com/ryanrahman27/MiniDayDreamer/tree/e8f5b907ece7f45d1e708574103fa2ba114d8db9/results/rgb-approach-steering}
+\newcommand{\pp}{percentage points}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries MiniDayDreamer\par}
+\vspace{3pt}
+{\Large\bfseries Steering a Frozen Visuomotor Policy\\in a Learned World Model\par}
+\vspace{9pt}
+{\large Ryan Rahman\par}
+\vspace{2pt}
+{\small November 28, 2026}
+\end{center}
+
+\begin{abstract}
+A visuomotor policy can grasp a cube and carry it to a target yet miss the stack by a few millimeters. We ask whether a learned world model can identify better commands already available through the input noise of a frozen flow-matching policy. A recurrent state-space model summarizes table and wrist images and command history. From this state, two action-conditioned forecasts score alternative noise choices over 18 control ticks. We train a value network on their imagined returns. The frozen policy generates every executed command. On 640 fresh Isaac scenes, calibrated steering achieved 87.47\% stable stacking, compared with 69.38\% for the frozen policy at zero noise and 78.19\% for the previous steering actor. The paired gains were 18.09 percentage points (95\% interval 14.52--21.61) and 9.28 points (6.22--12.28), respectively. All five actor training seeds improved over both controls. Failed attempts that opened off-center fell from 259 to 105 per 3,200 attempts. These results establish a gain from model-trained noise selection on a contact-sensitive simulated task.
+\end{abstract}
+
+\section{Introduction}
+A policy that opens its gripper off-center may have made the consequential error several commands earlier. In a diagnostic set of failed stacks, the extra horizontal error relative to successful frozen-policy runs grew from 1.7\,mm nine ticks before opening to 8.2\,mm at opening. A controller that acts only when release is imminent has little time left to change the approach.
+
+We study whether a controller can improve this trajectory by selecting the initial noise passed to an existing visuomotor policy. Freezing the policy gives the experiment a useful constraint. Every correction must already be expressible by the policy at the current observation. The remaining problem is to rank its choices accurately enough to help on scenes the controller has never seen.
+
+Our primary experiment pairs three controllers on identical held-out scenes. Zero noise measures the base policy's nominal performance. The previous actor tests whether the new design improves on an existing steering rule. We also vary the timing of intervention at fixed weights. Appendix~\ref{sec:pilots} reports the privileged-state and release-only experiments that motivated these comparisons.
+
+\section{Related work}
+Dreamer learns behavior from trajectories generated in the latent space of a recurrent world model~\cite{dreamer}. DayDreamer applies this approach to physical robot learning~\cite{daydreamer}. Here the recurrent state summarizes what the robot has seen, and short model rollouts supply targets for a separate controller. The camera-conditioned policy that moves the robot is fixed throughout steering training.
+
+Diffusion Policy generates action sequences conditional on visual observations~\cite{dp}. Our policy uses conditional flow matching~\cite{fm} to map initial noise to a short action sequence. Diffusion Steering via Reinforcement Learning (DSRL) treats a pretrained policy's noise as the action available to an outer learner~\cite{dsrl}. DiWA adapts a diffusion policy by optimizing it inside a learned world model~\cite{diwa}. MiniDayDreamer combines imagined evaluation with DSRL's noise interface. Its approach controller fits finite-horizon values for a discrete menu of noise choices. This formulation permits a paired test of whether those choices improve a particular frozen policy.
+
+\section{Method}
+\subsection{Frozen visuomotor policy}
+A simulated Franka arm must place a red cube on a blue one. A green cube acts as a distractor. The policy observes $96\times96$ table and wrist RGB images and its own recent commands. Its visual representation combines convolutional features with color-mask moments and relative image coordinates of the two task cubes. The conditioning network also receives a 24-command history. Every three control ticks, the frozen policy $\pi_\theta$ maps its conditioning vector $c_t$ and initial noise $u$ to three Cartesian and gripper commands,
+\begin{equation}
+  a_{t:t+2}=\pi_\theta(c_t,u), \qquad a_t=(\Delta x,\Delta y,\Delta z,g)_t .
+  \label{eq:flow}
+\end{equation}
+The same four-component noise vector is repeated across the three input slots on an imagined approach. The zero vector gives the nominal chunk.
+
+The stronger base used 72 original demonstrations and 207 successful demonstrations collected with clean starts or pickup and alignment disturbances. Imitation excluded the injected disturbance commands. Expert corrections on learner trajectories provided further placement examples. A placement component fitted on 552 usable successful sequences predicts the expert's remaining translation to release and sets the nominal command near the target. We froze this component with the flow and pickup behavior before fitting any of the steering actors compared here. The scripted demonstrator could read simulator state. The deployed controller received only its RGB observations and command history.
+
+\subsection{Visual dynamics and calibration}
+The visual recurrent state-space model (RSSM) filters each new observation using the preceding command. Its state represents learned camera features, image-derived cube geometry, and command history. The recovery-stage RSSM used 784 recordings, covering demonstrations, varied rollouts, disturbed attempts, and learner trajectories with expert corrections. We refined visual dynamics using paired continuations near placement. The recurrent model operates on visual features, so imagined action chunks require no image rendering.
+
+For the final approach forecast, we initialize a gated recurrent network from the filtered RSSM state, three camera-derived relative pose estimates, and the nominal chunk. Given a proposed chunk, it predicts the red cube's position relative to blue over the next three ticks and the next nominal action chunk. Two extra side-view cameras supplied offline calibration targets on 1,024 uninterrupted rollouts from 512 starting scenes. We split the collection by lighting group: 12 groups for fitting, two for checkpoint selection, and two for a held-out forecast test. Only the table and wrist views were available to the actor in the stacking evaluation.
+
+\subsection{Learning noise values in imagination}
+For each recorded starting state, we generated 91 candidate chunks through Eq.~\ref{eq:flow}. The menu includes zero noise and lateral, vertical, and gripper perturbations. Each imagined branch executes one candidate followed by five predicted nominal chunks, for a horizon of 18 ticks. The forecast scores approach alignment, height and motion at the first open command, and stability after release. An early open command therefore receives its release score at the pose the model forecasts immediately \emph{before} opening.
+
+For each of two independently fitted forecasts $m$, let $G_m(s,u)$ be the vector of normalized returns for tracking, release, and settling. The target for a candidate measures its advantage over the paired zero-noise branch from the same state:
+\begin{equation}
+ D_m(s,u)=G_m(s,u)-G_m(s,0),\qquad
+ y(s,u)=8\bigl[\mathrm{mean}_m\,D_m(s,u)-0.32\,\mathrm{sd}_m\,D_m(s,u)\bigr].
+ \label{eq:target}
+\end{equation}
+Here $\mathrm{sd}$ is the sample standard deviation across forecasts, evaluated per component. The value network receives the RSSM state, recent geometry, proposed and nominal commands, and the noise vector. It fits relative values to clipped targets in $[-15,15]$ using a smooth L1 loss. Each actor trained for 1,600 AdamW updates with batches of 112 starts. Each update sampled the nominal choice and 40 alternatives. The learning rate decayed from $8\times10^{-4}$ to $10^{-4}$. This is a model-based policy improvement step under nominal continuation. The training targets come entirely from imagined returns. Isaac supplies camera and action data and evaluates completed candidates during development.
+
+At inference, the actor scores feasible noise choices using both the pre-calibration and calibrated values. More weight goes to the calibrated estimate when the predicted lateral error is large. A choice that would introduce an open command into a nominally closed chunk is eligible only within 10\,mm laterally and 7\,mm vertically of the target, as estimated from RGB. The actor sends its chosen noise to the frozen flow. The implementation retains the existing pickup and post-release steering. Appendix~\ref{sec:implementation} gives the fitting and selection details.
+
+\section{Experimental protocol}
+\textbf{Task and endpoint.} We varied cube placements, lighting, and table appearance in Isaac Sim 6.2 with Isaac Lab 3.0. Episodes lasted up to 200 control ticks. A success required eight consecutive ticks at the end of the episode with an open gripper command, measured jaw opening above 35\,mm, horizontal cube separation below 12\,mm, vertical error below 8\,mm relative to a 46.8\,mm stack, both cube speeds below 25\,mm/s, and lower-cube center height between 14 and 32\,mm. Simulator state supplied this independent endpoint.
+
+\textbf{Comparators and pairing.} We selected the calibrated actor on development scenes and fixed it before evaluating 640 fresh scenes in 40 lighting groups of 16. The same five training seeds (101, 211, 307, 401, 503) were used for both the previous and calibrated steering actors. Every actor ran on every scene. We ran the frozen policy twice at zero noise because contact trajectories can diverge after equivalent resets. All 7,680 scheduled rollouts contributed to the primary analysis. The 640 scene identifiers were disjoint from the training, development, and previously evaluated scene sets checked in the experiment archive.
+
+\textbf{Statistical analysis.} We averaged the two zero-noise outcomes within each scene. We formed paired differences against each control, averaged them within each seed and lighting group, and resampled actor seeds and lighting groups independently, retaining their crossed design. We report 95\% percentile intervals from 40,000 replicates. The first confirmation required a positive lower bound, a gain for at least four of five seeds, and a one-sided lighting-group sign-flip test at $\alpha=0.025$ for each comparison. The 88\% absolute success target was a separate criterion.
+
+\section{Results}
+\subsection{Stacking success on fresh scenes}
+Table~\ref{tab:main} reports all attempts. Calibrated steering gained 18.09 \pp{} over zero noise and 9.28 points over the previous actor. Both comparisons passed the prespecified rule. With 200,000 sign flips, neither comparison had a sampled null statistic as large as the observed gain ($p=1/200{,}001$ for each, with the finite-sample correction). Across matched scene--seed pairs, the calibrated actor completed 535 stacks the previous actor missed and lost 238 stacks the previous actor completed. Its observed rate fell 17 stacks short of 88\%.
+
+\begin{table}[htbp]
+\centering
+\caption{Stable stacks on 640 fresh scenes. Both gains compare calibrated steering to the named control. The zero-noise row pools two passes. Actor rows pool five training seeds.}
+\label{tab:main}
+\smallskip\small
+\begin{tabularx}{\linewidth}{@{}Xrrr@{}}\toprule
+Controller & Stacks / attempts & Success & Paired gain, pp [95\% CI]\\\midrule
+Frozen flow, zero noise & 888 / 1,280 & 69.38\% & $+18.09$ [$14.52$, $21.61$]\\
+Previous steering & 2,502 / 3,200 & 78.19\% & $+9.28$ [$6.22$, $12.28$]\\
+\textbf{Calibrated steering} & \textbf{2,799 / 3,200} & \textbf{87.47\%} & ---\\\bottomrule
+\end{tabularx}
+\end{table}
+
+In seed order, the five calibrated actors stacked on 563, 559, 553, 563, and 561 of 640 scenes. Their predecessors stacked on 501, 497, 508, 492, and 504. The zero-noise passes yielded 447 and 441 stacks. The crossed 95\% interval for the calibrated success rate was 85.25--89.59\%. Figure~\ref{fig:approach} shows the paired actor rates alongside the earlier failure diagnosis.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.97\linewidth]{figures/approach-confirmation.png}
+\caption{Left, median excess lateral error in 329 earlier off-center failures relative to successful zero-noise counterparts. There are 500 pairings across 219 scenes because both control passes could succeed. Time is relative to each run's first opening after lift. Right, stable stacking for the previous (gray) and calibrated (teal) actors on the fresh confirmation scenes. Each line connects one training seed.}
+\label{fig:approach}
+\end{figure}
+
+\subsection{Forecast accuracy and release geometry}
+On 3,781 overlapping approach windows in the two held-out calibration groups, the first forecast's mean absolute errors in $x$, $y$, and height at 18 ticks were 5.46, 4.00, and 3.05\,mm. Holding its calibrated starting estimate fixed gave 17.25, 17.11, and 21.24\,mm. The second forecast gave 5.42, 3.97, and 3.00\,mm against 17.24, 17.06, and 21.24\,mm. The labels in this test come from the extra cameras and the forecasts use recorded actions. The stacking endpoint tests the consequences of actually executing the actor's choices.
+
+First openings at least 12\,mm off-center fell from 449 of 3,081 measured openings to 141 of 3,107. Among all 3,200 scheduled attempts per actor, off-center openings followed by failure fell from 259 to 105 (paired change $-4.81$ points, 95\% interval $-6.72$ to $-2.94$). Among attempts that received approach steering before opening, the median first intervention moved from three ticks before opening to 36. Coverage also rose, from 1,487 to 3,080 nudged attempts. Replaying the two actors on the same camera histories changed the sign of a gripper command on only 190 of 50,530 chunks with different input noise. The observations are consistent with a change in the approach trajectory.
+
+\subsection{Intervention timing}
+On a separate bank of 192 scenes, we widened the previous actor's eligibility window while keeping its learned values and five-choice budget fixed. Stable stacks rose from 723/960 to 782/960 (paired gain $+6.15$ points, 95\% interval $+0.31$ to $+11.46$). The first nudge among steered approaches moved from a median of three to 15 ticks before opening. Off-center first openings dropped from 119 to 86 per 960 attempts, with a paired interval spanning zero ($-8.23$ to $+1.25$ points). This experiment changes both timing and the number of eligible approaches.
+
+Advancing the calibrated controller by up to two additional chunks on a separate three-seed development bank reduced stacks from 516/576 to 489/576. A later attempt to hold through a distant opening made 675/768 stacks on another bank, compared with 677/768 for calibrated steering and 671/768 for a matched hold rule. Neither change advanced to confirmation.
+
+\section{Discussion and limitations}
+The main result concerns a complete controller: a fixed flow policy, a restricted noise menu, visual eligibility rules, and a value estimate learned in a world model. The same frozen flow can produce substantially different stacking outcomes when its noise is chosen using imagined return. The timing experiment shows that changing the eligibility rule alone can account for some improvement. The primary comparison changes calibration, intervention coverage, and the approach and settling logic together. Their individual contributions remain unresolved. A matched hand-designed approach controller with the same menu and eligibility rules would make the value of learning easier to isolate.
+
+Release geometry also leaves part of the problem unexplained. Among 292 calibrated-actor failures for which at least one zero-noise pass succeeded, 125 first opened within both placement tolerances and 75 first opened off-center. A correct pose at the instant of opening can still precede an unstable stack. Predicting motion during finger withdrawal is one concrete target for further work.
+
+The five seeds quantify variability in fitting the steering network conditional on one frozen base and one task. The world model uses camera-specific color cues and extra training views. The simulator supplied demonstrations, calibration rollouts, and development scores. Generalization to new objects, camera layouts, independently trained base policies, or physical robots remains an open question. Better forecasts on recorded actions also leave uncertainty about the ranking of unseen actions.
+
+\section{Conclusion}
+On 640 fresh simulated scenes, learning to rank a frozen policy's noise choices in imagined rollouts increased stable stacking from 69.38\% to 87.47\%. The calibrated actor intervened earlier and lost fewer stacks to off-center openings. Measuring its advantage over a hand-designed rule with the same approach window would isolate the additional contribution of learned noise ranking.
+
+\paragraph{Code and data availability.}
+The \href{\resulturl}{versioned results directory} contains the noise menu, imagined objective, selection rule, 40 lighting-group count records, and an executable statistical analysis. These counts reproduce the primary table, intervals, and tests. Replaying the archived camera descriptors, noise choices, and command histories reproduced all 6,144,000 scalar commands exactly. Independent rescoring of the physics traces reproduced all 7,680 outcomes. Raw trajectories and fitted checkpoints for the stronger-policy experiment are held locally. The \href{https://github.com/ryanrahman27/MiniDayDreamer/blob/main/docs/rgb-stacking.md}{earlier RGB experiment} has a separate from-scratch runner.
+
+\paragraph{Acknowledgments.}
+The project was inspired by Embo Labs, Ishan Shah's \href{https://www.ishanshah.org/writing/tiny-dreamer}{TinyDreamer}, and the DayDreamer and DSRL teams.
+
+\begin{thebibliography}{9}\small
+\bibitem{dreamer} D. Hafner, T. Lillicrap, J. Ba, and M. Norouzi.
+\href{https://openreview.net/forum?id=S1lOTC4tDS}{Dream to Control: Learning Behaviors by Latent Imagination}. ICLR, 2020.
+\bibitem{daydreamer} P. Wu, A. Escontrela, D. Hafner, P. Abbeel, and K. Goldberg.
+\href{https://proceedings.mlr.press/v205/wu23c.html}{DayDreamer: World Models for Physical Robot Learning}. CoRL, PMLR 205, 2226--2240, 2023.
+\bibitem{dp} C. Chi, S. Feng, Y. Du, Z. Xu, E. Cousineau, B. Burchfiel, and S. Song.
+\href{https://www.roboticsproceedings.org/rss19/p026.html}{Diffusion Policy: Visuomotor Policy Learning via Action Diffusion}. Robotics: Science and Systems, 2023.
+\bibitem{fm} Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le.
+\href{https://openreview.net/forum?id=PqvMRDCJT9t}{Flow Matching for Generative Modeling}. ICLR, 2023.
+\bibitem{dsrl} A. Wagenmaker, M. Nakamoto, Y. Zhang, S. Park, W. Yagoub, A. Nagabandi, A. Gupta, and S. Levine.
+\href{https://proceedings.mlr.press/v305/wagenmaker25a.html}{Steering Your Diffusion Policy with Latent Space Reinforcement Learning}. CoRL, PMLR 305, 258--282, 2025.
+\bibitem{diwa} A. L. Chandra, I. Nematollahi, C. Huang, T. Welschehold, W. Burgard, and A. Valada.
+\href{https://proceedings.mlr.press/v305/chandra25a.html}{DiWA: Diffusion Policy Adaptation with World Models}. CoRL, PMLR 305, 3378--3400, 2025.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Preliminary experiments}\label{sec:pilots}
+\subsection{Privileged simulator state}
+In the initial experiment the policy and RSSM observed simulator positions. A policy trained on 24 successful demonstrations lifted the red cube in all 50 test scenes but stacked it on two. Steering in a demonstrations-only RSSM produced one stack, and steering in an RSSM trained with varied rollouts produced two. Both world models initially predicted absolute cube position so poorly that holding the cube still was a better six-tick forecast (Table~\ref{tab:state}). Carrying the measured position and latest displacement into the recurrent state and learning position increments corrected this error.
+
+\begin{table}[htbp]
+\centering
+\caption{Six-tick red-cube position error in millimeters on 705 windows from 12 held-out scenes. The same windows are used in each cell.}
+\label{tab:state}\smallskip\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Forecast & Demonstrations only & With varied rollouts\\\midrule
+Hold last position & 9.1 & 9.1\\
+Predict absolute position & 63.1 & 42.8\\
+Predict increments from measured position & 4.7 & 2.7\\\bottomrule
+\end{tabular}
+\end{table}
+
+Extending the varied-data actor's imagination horizon from six to 24 ticks yielded four and three stacks, respectively, on 50 fresh scenes. In a later state-input experiment with a stronger policy, steering rewarded for releasing near the target raised stacking from 59.8\% to 78.7\% across five seeds on 128 fresh scenes with two noise draws each (paired gain $+18.9$ points, 95\% interval $+10.9$ to $+27.0$). The matched correction trained with the older reward reached 77.7\%. The \href{https://github.com/ryanrahman27/MiniDayDreamer/tree/main/results/isaac-release-margin-v11}{state-input comparison} documents the distinct checkpoints and scoring protocol.
+
+\subsection{RGB release-only steering}
+The first RGB flow learned from 72 successful demonstrations. Its visual RSSM used 24 of those demonstrations and 72 varied rollouts. Of 103 reproduced failures after lift, 23 reached the placement window and never opened. A fixed noise shift opened the gripper for all three commands in 372/372 recorded intervention inputs, versus 251/372 for an earlier learned proposal. We therefore held the shift direction fixed and trained an actor to choose between applying it and waiting. A vertical forecast correction fitted on 21 development windows addressed an overestimate of descent. Five actors then trained on 24-tick imagined branches, each for 1.29 million imagined ticks.
+
+On the 164 matched attempts in which the frozen base or learned actor stacked, the frozen policy stacked 97 times (59.1\%), a fixed shift 131 times (79.9\%), a fixed shift with the learned actor's trigger 136 times (82.9\%), and learned steering 155 times (94.5\%). The conditioning excludes shared failures and favors the two methods defining the subset. Across the full evaluation of 160 held-out scenes with two noise draws each, the gain was $+18.1$ points over the frozen base (95\% interval $+12.5$ to $+24.1$) and $+1.6$ over the trigger-matched fixed shift ($-2.5$ to $+5.6$). This experiment supports the importance of the release opportunity. It gives little evidence that learning the choice was better than using a fixed shift at the same opportunity.
+
+\clearpage
+\subsection{Release decisions at matched observations}
+Figure~\ref{fig:replay} follows one release-only trial from a matched reset. Varying just the noise at the release opportunity reversed the sign of the flow's first gripper command. Imagining the resulting command sequences also predicted different gripper behavior over the following 24 ticks.
+
+\begin{figure}[!ht]
+\centering
+{\small\textbf{(a) Frozen RGB policy}\par}\vspace{2pt}
+\includegraphics[width=.62\linewidth]{figures/frozen.jpg}\par
+{\small\textbf{(b) Release steering}\par}\vspace{2pt}
+\includegraphics[width=.62\linewidth]{figures/steered.jpg}\par
+\smallskip
+\includegraphics[width=.82\linewidth]{figures/gripper-command.pdf}
+\caption{Matched Isaac replays of approach, release, and final state (a, b). At tick 132 the steered policy commanded opening with 2.1\,mm lateral error and $-0.3$\,mm height error. A fixed shift also stacked this scene. Below, applying the full shift to the same visual input changed the first gripper command from $+0.91$ (close) to $-0.81$ (open). The two imagined trajectories start from the same RSSM memory.}
+\label{fig:replay}
+\end{figure}
+
+\section{Implementation details}\label{sec:implementation}
+The principal approach forecast has a 72-unit gated recurrent state. Its inputs include the 119-dimensional RSSM posterior, camera-derived pose estimates at offsets of six, three, and zero ticks, and the nominal three-command chunk. Each recurrent update predicts three relative poses and the next nominal chunk. We calibrated two forecasts (seeds 313 and 431) with a masked smooth L1 geometry loss and a command prediction loss. Each model used AdamW for 2,100 updates with batches of 160 windows, peak learning rate $4.3\times10^{-4}$, and checkpoint selection on held-out development groups.
+
+For approach noise selection the calibrated values receive weight $0.10+0.72\,\sigma((r-7)/2)$, where $\sigma$ is the logistic function and $r$ is the estimated lateral gap in millimeters. The actor requires an advantage above 0.12 to select a nonzero option. Its pre-opening approach budget is 15 nonzero choices. We ran the primary experiment with Python 3.12.3, PyTorch 2.11.0, and an RTX PRO 6000 Blackwell Max-Q GPU.
+\end{document}
